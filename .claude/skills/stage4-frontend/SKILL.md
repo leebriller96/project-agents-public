@@ -99,8 +99,10 @@ AS-IS 화면 템플릿(FTL·JSP·Thymeleaf 등)과 그 안의 스크립트는 �
 - 레포트 `workspace/<project>/reports/<ts>_stage4_<slice>_frontend.md`: 화면 표, 컴포넌트 목록, 사용한 API, 테스트 결과, 계약 부족(RR 목록), 근거 부족.
   끝에 `pa-meta` 블록을 붙이고 `python tools/gate.py check --stage 4 --slice <id>` 를 통과시킨다 (pipeline-core §9).
   `gates[]` 에 build·lint·typecheck·test 와 (해당되면) 브라우저 스모크를 각각 명령·종료 코드·개수로 적는다.
-  테스트는 JUnit XML 을 남기도록 실행하고(vitest: `--reporter=default --reporter=junit --outputFile.junit=reports/junit.xml`,
+  테스트는 JUnit XML 을 남기도록 실행하고(vitest: `--reporter=default --reporter=junit --outputFile.junit=<workspace>/reports/<slice>_<ts>/junit.xml`,
   Playwright: `--reporter=junit`) 그 경로를 `results` 에 적는다 — `gate.py` 가 결과 파일로 개수를 대조한다.
+  결과·로그 파일은 **target_dir 밖(workspace/<project>/reports/)** 에 쓴다. 상대 경로 `reports/` 는 앱 폴더 안에 쌓여
+  (실측: 앱 폴더 아래 reports 에 수십 개가 남아) 개발 서버 감시가 폴더를 잡아 지울 수 없었고, 제품화 검사가 그 안의 특수 기호까지 잡아 게이트를 막았다.
 - jsdom 으로는 판별력이 없다고 확인된 동작(브라우저 렌더·타이머 경합 등)을 스모크로도 덮지 못했으면
   확인 필요 항목으로 넘긴다: `python tools/gate.py oi new --stage 4 --slice <id> --kind unverified --severity <sev> … --target 5` (pipeline-core §11).
 - 상태: `python tools/state.py set --stage 4 --slice <slice> --value done` (게이트 통과 시에만) 또는 `--value blocked --reason "<사유>"`.

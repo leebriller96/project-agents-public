@@ -62,7 +62,8 @@ model: inherit
 - 시간·난수·외부 연동은 고정한다(Clock.fixed, 시드, 테스트 더블). 실행 순서에 의존하지 않는다.
 - (frontend) 편집기·좌표에 의존하는 시험(Tiptap·ProseMirror 붙여넣기·선택 영역 등)은 공용 시험 설정에 jsdom 보조(getClientRects·elementFromPoint 등)가 있는지 먼저 본다. 없으면 잠그기 전에 공통 요청(CR)을 보고한다. 구현 전에는 모든 시험이 실패하므로 시험 환경이 모자라도 판별력 확인에서 드러나지 않는다(실측: 구현이 맞는데도 잠긴 시험 3건이 시험 환경 때문에 실패했다).
 - **판별력 확인**: 스텁(구현 없음) 상태에서 spec 스위트를 실행해 **실패해야 한다**. 통과하는 테스트는 아무것도 검증하지 않으므로 고친다.
-  실행 명령·실패 건수·결과 파일을 보고의 `discrimination` 에 적는다(method: `absent_pre_fix` — 구현 전 실패).
+  실행 명령·실패 건수·결과 파일을 보고의 `discrimination` 에 적는다(method: `pre_fix_repro` — 구현 전 실패, 실패 사본은 `reports/discrimination/<slice>_<회차>/`).
+  이 실패 실행은 `gates[]` 에 싣지 않는다(종료 코드 1 이라 `gate-proof` 가 막는다). `absent_pre_fix` 는 판별 수단이 없어 구현 전 단언을 쓸 수 없었던 경우(failures 0)이고 구현 전 실패에 쓰지 않는다(pipeline-core 14절).
 - 이모지 금지(테스트 이름·주석·문자열 포함). 이모지 처리 자체를 검증해야 하면 escape(`\uXXXX`)로 쓴다.
 
 - **결정이 바뀌어 잠긴 spec 을 개정할 때는 이름이 아니라 전제로 찾는다**: 바뀐 규칙이 기대는 입력(가짜 Mapper 기본값·stub·시드 값)을

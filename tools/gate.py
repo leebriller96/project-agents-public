@@ -3000,16 +3000,20 @@ def _oi_import_locked(args, report, meta, items):
         known.add(oid)
         it["id"] = oid
         added.append(rec)
-    dump_yaml(OI_FILE, data)
+    # --write 가 없으면 미리보기만 한다(judgment.py import 와 같다).
+    # (실측: --write 없이 한 번 돌려 open-items.yaml 에만 채번되고 레포트에는 id 가 없어, 이어서 --write 로 돌리자 같은 항목이 다른 번호로 또 채번됐다)
     if args.write:
+        dump_yaml(OI_FILE, data)
         write_meta_back(report, meta)
-    print(f"채번 {len(added)}건 (기존 {skipped}건 건너뜀) → {OI_FILE}")
+        print(f"채번 {len(added)}건 (기존 {skipped}건 건너뜀) → {OI_FILE}")
+    else:
+        print(f"미리보기(기록 안 함) {len(added)}건 (기존 {skipped}건 건너뜀) → {OI_FILE}")
     for rec in added:
         print(f"  {rec['id']} {rec['severity']:<7} {rec['kind']:<12} →stage{rec['target_stage']}  {str(rec['summary'])[:56]}")
     if args.write:
         print(f"레포트 pa-meta 갱신: {report}")
     else:
-        print("레포트에 id 를 써넣으려면 --write 를 붙인다")
+        print("open-items.yaml 에 채번하고 레포트에 id 를 써넣으려면 --write 를 붙인다")
     return 0
 
 

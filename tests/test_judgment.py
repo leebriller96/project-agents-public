@@ -144,6 +144,23 @@ def test_verify_stage_9_for_packaging_judgment(sandbox):
     assert new_jd(sandbox, **{"--verify-stage": "8"}).returncode != 0      # 8 은 확인 단계가 아니다
 
 
+def test_oi_import_preview_without_write_records_nothing(sandbox):
+    # 실측: --write 없이 한 번 돌리자 open-items.yaml 에만 채번되고, 이어서 --write 로 돌리자 같은 항목이 또 채번됐다
+    meta = dev_meta(open_items=[
+        {"kind": "unverified", "severity": "low", "axis": "browser", "summary": "화면 순서 미확인", "target_stage": 5}])
+    rpt = sandbox.write_report("2610011000_stage2_notice_backend.md", meta)
+    p = sandbox.run("gate.py", "oi", "import", "--report", rpt, check=0)
+    assert "미리보기" in p.stdout
+    assert not os.path.exists(os.path.join(sandbox.ws, "open-items.yaml")) or \
+        "OI-0001" not in open(os.path.join(sandbox.ws, "open-items.yaml"), encoding="utf-8").read()
+    sandbox.run("gate.py", "oi", "import", "--report", rpt, "--write", check=0)
+    sandbox.run("gate.py", "oi", "import", "--report", rpt, "--write", check=0)
+    text = open(os.path.join(sandbox.ws, "open-items.yaml"), encoding="utf-8").read()
+    assert "OI-0001" in text and "OI-0002" not in text
+    with open(rpt, encoding="utf-8") as f:
+        assert '"id": "OI-0001"' in f.read()
+
+
 def test_oi_import_checks_every_new_item_before_numbering(sandbox):
     # 실측: axis 'contract'(허용 밖)가 그대로 채번됐다 - 채번 전에 새 항목 전부를 검사하고 하나도 채번하지 않는다
     meta = dev_meta(open_items=[
