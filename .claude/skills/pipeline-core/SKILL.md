@@ -115,6 +115,8 @@ state 갱신·다음 호출 프롬프트·레포트 `pa-meta` 를 만들 수 있
     glob 이 관찰 실행(실패가 섞인 결함 재현·옛 기준 확인)까지 잡으면 개수·실패 수가 어긋나므로 그 게이트의 실행 파일만 적는다.
   - 종료 코드가 0 이 아닌 실행은 `result` 가 `done`·`done_with_gaps` 인 블록의 `gates` 에 두지 않는다 — 기존 실패가 섞인 회귀면 `baseline` 을 붙이고(test 만 해당),
     그 밖(변경과 무관한 기존 lint 오류 등)은 `observations` 에 두고 확인 필요 항목으로 올린다.
+  - 다른 열린 RR 의 잠긴 spec 실패가 섞일 전체 회귀는 처음부터 `-Dmaven.test.failure.ignore=true`(vitest 는 결과 파일 기록 뒤 종료 코드를 따로 적음)로 돌려 종료 0 을 받고
+    기준선 파일을 `baseline` 으로 붙인다. 옵션 없이 돌리면 종료 1 로 막히고, 앞 모듈 실패로 뒤 모듈이 SKIPPED 되어 같은 범위를 다시 돌려야 한다(실측: 2시간 30분 회차를 다시 돌릴 처지).
   - `discrimination` 은 **배열**이고 각 `method` 는 `mutation`·`pre_fix_repro`·`absent_pre_fix`·`harm_evidence`·`other` 중 하나다(그 밖 값 금지 - 실제 결함 검출 실행은 `other` + note).
   - `risk_surface[].axis`·`open_items[].axis` 는 §14 의 축(`unit`·`module`·`real-db`·`real-server`·`browser`·`concurrency`·`security-static`) 중 하나다. `static`·`other` 는 거부된다.
   - 잠긴 spec 이 있는 slice 를 바꾼 작업은 `suite: "spec"` 인 test 게이트(명령·결과 파일)를 넣는다. 범위 vitest 에 spec 이 섞여 돌았어도 따로 적는다.
@@ -199,3 +201,9 @@ state 갱신·다음 호출 프롬프트·레포트 `pa-meta` 를 만들 수 있
 
 코드·주석·로그·SQL·설정·DDL `COMMENT`·테스트 이름·화면 문구·커밋 메시지·레포트·보고(`pa-agent-result` 포함) 어디에도 이모지를 쓰지 않는다.
 상태와 강조는 텍스트(`완료`·`주의`·`[의미차이:태그명]`)로 쓴다. 전문·예외 처리(escape 표기)는 §15. 훅이 막으면 우회하지 말고 텍스트로 고친다.
+
+## 공통 금지 — 소스 안의 사람 이름·내부 경로
+
+target_dir 소스(주석·Javadoc·시험 이름·`@DisplayName`·로그 문구·SQL 주석·DDL `COMMENT`)에는 결정한 사람·담당자의 이름과 project-agents 의 레포트·workspace 경로를 쓰지 않는다.
+근거는 '사용자 결정'·'고객 결정'·'운영 담당 실측' 처럼 역할로 쓰고 판단 번호(JD)·요구서 번호(RR)를 붙인다. 레포트·결과 블록·HANDOFF 는 예외다(workspace 는 고객 저장소에 올라가지 않는다).
+실측: 고객 공유 원격에 올릴 때마다 사람 이름 15줄·레포트 경로 2줄을 업로드 사본에서 따로 고쳐야 했고, 그중 13줄이 잠긴 spec 이라 로컬 판과 업로드 판이 어긋났다.

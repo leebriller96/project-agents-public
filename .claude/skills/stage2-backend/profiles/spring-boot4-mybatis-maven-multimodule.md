@@ -26,6 +26,8 @@
   ./mvnw -q test -Pmysql                                                       # testcontainers 프로파일
   ```
   reviewer 는 `-Dsurefire.useFile=false` 없이 XML 합계로 판정. Maven 은 UP-TO-DATE 가 없으므로 `cleanTest` 불필요.
+  Windows 에서는 Git Bash 의 `./mvnw` 를 쓰고, cmd 로 부를 때는 `.\mvnw.cmd` 처럼 현재 폴더를 붙인다 - 환경 변수 `NoDefaultCurrentDirectoryInExePath=1` 인 셸에서 `cmd /c mvnw.cmd` 는 현재 폴더 파일을 찾지 못해 maven 이 시작도 하지 않고 끝난다(실측: 따옴표 문제로 오인해 세 번 헛실행).
+  python 등에서 `subprocess` 로 `bash` 를 부르면 PATH 의 `C:/Windows/System32/bash.exe`(WSL)가 잡혀 `execvpe(/bin/bash) failed` 로 곧바로 끝날 수 있다 - Git Bash 전체 경로(`C:/Program Files/Git/bin/bash.exe`)를 쓴다(실측: 1시간 넘게 기다린 실행이 16초 만에 결과 없이 끝났다).
 
 ## 규약 차이
 - **인증**: Spring Security **세션**(JSESSIONID, `SessionCreationPolicy.IF_REQUIRED`) + **CSRF 활성**(`CookieCsrfTokenRepository.withHttpOnlyFalse()`, 헤더 `X-CSRF-TOKEN`). JWT 쿠키 골격은 쓰지 않는다. 로그인은 `/api/v1/auth/login` JSON(폼 로그인 아님) → 세션 생성 + CSRF 토큰 쿠키 갱신. 로그아웃은 세션 무효화. 비활성·잠금 즉시 반영은 세션 저장소에서 사용자 상태 재조회(요청당 1회) 또는 `SessionRegistry` 로 세션 만료.
@@ -41,6 +43,8 @@
   규칙을 바꿀 때 이미 올라간 번호·이름은 바꾸지 않는다(다른 마이그레이션이 되어 적용된 DB 가 깨진다). 대역 규칙을 유지하려면 배포마다 `outOfOrder` 한 번 절차를 문서에 두어야 하며 실수 위험이 남는다.
   target 지침이 번호 규칙을 따로 정하면 그것을 따르고, 이 위험이 보이면 OI 로 올린다.
   공유 DB 를 Flyway 가 아니라 사람이 SQL 로 적용하는 환경이면 out-of-order 위험이 그 DB 에는 없으므로 사용자가 폴더 대역 규칙을 고를 수 있다. 사용자가 번호 규칙을 바꾸면 **올릴 때 이름만 바꾸지 말고 target 지침의 생성 규칙 자체를 같은 회차에 고친다**(실측: 업로드 때만 이름을 바꾸고 생성 규칙을 두어 로컬에서 다른 대역 번호가 계속 생기고 한 파일은 그대로 올라갔다). 로컬처럼 Flyway 로 적용하는 DB 는 재번호 뒤 이력의 version·script·checksum 을 백업 뒤 새 파일에 맞춘다.
+  사람이 손으로 돌릴 적용 쿼리 파일은 '파일 전체를 한 번 돌리면 반영된다' 가 되게 만든다 - 점검 SELECT 절과 COMMIT 으로 끝나는 적용 절을 나누고, 점검이 어긋나면 적용 절의 조건(WHERE)이 0행이 되게 걸며, 맨 위에 전제(먼저 배포할 코드)를 적는다. 기본 ROLLBACK 에 주석을 풀어 커밋하는 방식은 쓰지 않는다(실측: 사용자가 파일을 돌리고 반영된 줄 알았는데 ROLLBACK 으로 끝나 아무것도 바뀌지 않았다).
+  **프로젝트가 DB 변경을 버전 관리되는 파일(예: Flyway 마이그레이션)로 관리한다면**, 공유 DB 의 데이터(템플릿·메뉴·코드 행 등)를 손 쿼리로 바꾸기로 했을 때 같은 회차에 그 방식의 기록(마이그레이션 파일 등)도 만든다 - 손 쿼리는 그 DB 한 곳만 고칠 뿐이고, 다른 환경(로컬·운영·새로 만드는 DB)은 그 기록으로만 같은 상태가 된다. 손 쿼리 파일 머리에 대응 파일 이름을 적는다. 어느 방식으로 관리하는지는 target 지침·저장소 관례를 따르고, 그런 관리 방식을 쓰지 않는 프로젝트에는 이 규칙을 들이밀지 않는다(그때는 그 프로젝트가 정한 변경 기록 방식을 따른다). 사람이 어드민 화면에서 주기로 정한 것(메뉴 권한 등)은 예외로 하고 그 결정을 손 쿼리 머리에 적는다(실측: 공유 DB 템플릿을 손 쿼리로 바꾸고 마이그레이션을 빠뜨려, 며칠 뒤 다른 쪽 결정으로 템플릿을 다시 고칠 때 공유 DB 와 마이그레이션이 어긋나 있었다).
 - **외부 연동**: `RestClient` 빈(공용 `RestClientConfig`: 타임아웃·로깅 인터셉터·traceId 전파). AS-IS Axis/Jersey/httpclient3 호출은 **소스가 들어온 것만** RestClient 로 치환하고, WSDL 기반 SOAP 은 `spring-ws` 또는 최소 XML 템플릿으로(매핑표에 결정 기록).
 - **메일**: 소스가 들어오면 `MailPort` 인터페이스 + 구현(메일 연동 API)로 치환, 템플릿은 DB 테이블. 소스 없으면 범위 외.
 - **파일 업로드**: 1단계 저장 `{base}/{구획}/yyyy/MM/dd/<충돌 없는 생성 이름>.<ext>`, 웹 문서루트 밖, 원본 파일명은 DB 에만. AS-IS 2단계(temp→renameTo) 경로·업무구분 숫자 코드 폴더는 매핑표에 "폐기, 파일 이관 규칙".

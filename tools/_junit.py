@@ -31,12 +31,14 @@ def summarize(files):
 
     반환: {"files": n, "tests": n, "failures": n, "errors": n, "skipped": n,
            "oldest_mtime": float|None, "newest_mtime": float|None, "parse_errors": [경로…],
-           "failed_names": ["<단순 클래스 이름>.<메서드>", …]}
+           "failed_names": ["<단순 클래스 이름>.<메서드>", …],
+           "failed_cases": [{"classname": "<원래 classname>", "name": "<메서드>", "kind": "failure|error"}, …]}
     failures 는 <failure>, errors 는 <error> 가 달린 testcase 수다.
     failed_names 는 기준선(기존 실패 목록) 대조용이다 — 클래스는 패키지·중첩($) 없이 단순 이름.
+    failed_cases 는 잠긴 spec 파일과의 대조용이다 — classname 을 그대로 두어 패키지(또는 파일 경로)로 파일 하나를 가른다.
     """
     out = {"files": 0, "tests": 0, "failures": 0, "errors": 0, "skipped": 0,
-           "oldest_mtime": None, "newest_mtime": None, "parse_errors": [], "failed_names": []}
+           "oldest_mtime": None, "newest_mtime": None, "parse_errors": [], "failed_names": [], "failed_cases": []}
     for f in files:
         try:
             root = ET.parse(f).getroot()
@@ -70,6 +72,8 @@ def summarize(files):
             if bad:
                 cls = class_key(c.get("classname") or "")
                 out["failed_names"].append(f"{cls}.{c.get('name') or ''}")
+                out["failed_cases"].append({"classname": c.get("classname") or "", "name": c.get("name") or "",
+                                            "kind": "failure" if c.find("failure") is not None else "error"})
     return out
 
 

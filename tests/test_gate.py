@@ -621,6 +621,48 @@ def test_repo_head_that_is_an_ancestor_is_info_not_failure(sandbox):
     assert r["result"] == "FAIL" and any(f["field"] == "repo.head" for f in r["findings"]), r
 
 
+def test_repo_changed_files_uncommitted_compares_working_tree(sandbox):
+    """커밋하지 않은 작업은 base...HEAD 가 비어 기재 파일이 모두 '초과' 로 FAIL 이었다(실측: 커밋 전 화면 수정 회차).
+
+    기재 dirty 이고 지금도 dirty 면 base 부터 작업 트리까지(추적 + 새 파일)와 대조한다. 같은 트리의 다른 작업은
+    누락이 아니라 INFO 이고, 기재했는데 바뀌지 않은 파일은 그대로 FAIL 이다.
+    """
+    import subprocess as sp
+
+    def g(*a):
+        sp.run(["git", "-c", "user.email=a@b", "-c", "user.name=t", *a], cwd=sandbox.target, check=True,
+               capture_output=True)
+    for rel in ("a.txt", "b.txt", "c.txt"):
+        with open(os.path.join(sandbox.target, rel), "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+    g("init", "-q", "-b", "main")
+    g("add", "a.txt", "b.txt", "c.txt")
+    g("commit", "-q", "-m", "base")
+    base = sp.run(["git", "rev-parse", "HEAD"], cwd=sandbox.target, capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(sandbox.target, "a.txt"), "a", encoding="utf-8") as fh:
+        fh.write("2\n")                                    # 이 작업
+    with open(os.path.join(sandbox.target, "new.txt"), "w", encoding="utf-8") as fh:
+        fh.write("1\n")                                    # 이 작업의 새 파일(추적 안 됨)
+    with open(os.path.join(sandbox.target, "b.txt"), "a", encoding="utf-8") as fh:
+        fh.write("2\n")                                    # 같은 트리의 다른 작업
+
+    meta = dev_meta()
+    meta["repo"] = {"dir": "target", "branch": "main", "head": base, "base": base, "dirty": True,
+                    "changed_files": ["a.txt", "new.txt"]}
+    rpt = sandbox.write_report("2612011900_stage4_notice_frontend.md", meta)
+    p = sandbox.run("gate.py", "check", "--report", rpt, "--format", "json")
+    r = hook(p.stdout, "repo-consistency")
+    assert r["result"] == "PASS", r
+    assert any(f["severity"] == "INFO" and "b.txt" in f["message"] for f in r["findings"]), r
+
+    # 기재했는데 바뀌지 않은 파일은 그대로 FAIL (검출 방향)
+    meta["repo"]["changed_files"] = ["a.txt", "new.txt", "c.txt"]
+    rpt = sandbox.write_report("2612011901_stage4_notice_frontend.md", meta)
+    p = sandbox.run("gate.py", "check", "--report", rpt, "--format", "json")
+    r = hook(p.stdout, "repo-consistency")
+    assert r["result"] == "FAIL" and any("c.txt" in f["message"] for f in r["findings"]), r
+
+
 def test_harm_evidence_method_requires_enforced_by(sandbox):
     """규약을 고친 회차는 변이시킬 구현이 없다 - 해악 재현만으로 끝내지 않고 강제 수단을 밝힌다."""
     meta = dev_meta()
@@ -1425,3 +1467,17 @@ def test_runtime_config_skip_warn_fail_pass(sandbox):
     sandbox.run("runtime_config.py", "set", "RC-0001", "--verdict", "same",
                 "--tobe", "application.yml:spring.task.scheduling.pool.size=10", check=0)
     assert _runtime_config(sandbox)["result"] == "PASS"
+
+
+def test_menu_seed_uris_reads_insert_select_seed():
+    """실측(2026-11-26): INSERT (…cols…) SELECT 값 … FROM DUAL WHERE NOT EXISTS (…) 모양의 멱등 메뉴 시드를 읽지 못해
+    맞는 메뉴 주소를 routes-match WARN 으로 오탐했다. SELECT 값 목록의 주소 컬럼 값을 읽고, WHERE 안 비교 값은 읽지 않는다."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.join(REPO, "tools"))
+    import gate
+    seed = ("INSERT INTO `menu_info` (\n  `parent_id`, `sort_order`, `menu_name`, `menu_uri`, `menu_param`\n)\n"
+            "SELECT @my_page, 6, '나의 방화벽 현황 조회', '/myPage/sample-apply/firewall-srcdes', NULL\n"
+            "  FROM DUAL\n WHERE @my_page IS NOT NULL\n"
+            "   AND NOT EXISTS (SELECT 1 FROM `menu_info` x WHERE x.`menu_uri` = '/myPage/sample-apply/firewall-srcdes');\n"
+            "INSERT INTO menu_info (menu_name, menu_uri) SELECT CONCAT('a', 'b'), 'x FROM y' FROM DUAL;\n")
+    assert gate.menu_seed_uris(seed) == ["/myPage/sample-apply/firewall-srcdes", "x FROM y"]

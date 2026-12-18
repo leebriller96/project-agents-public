@@ -82,7 +82,7 @@ pa-meta:end -->
 | `gates[].test_count` | `test`·`smoke` 필수. **0 이면 FAIL** — 필터가 아무것도 매칭하지 않은 채 EXIT 0 이 나오는 함정을 막는다. 집계는 `python tools/surefire_sum.py <target_dir>` 등 근거 있는 방법으로 |
 | `open_items[]` | 확인 필요 항목. 여러 건이면 id 없이 실은 뒤 `gate.py oi import --report <이 파일> --write` 로 일괄 채번한다 (`pipeline-core §11`). 각 항목에 `axis` 를 달면 검증 축 예약으로 인정된다 |
 | `judgments[]` | **판단으로 정한 것**(`pipeline-core §21`). id 없는 객체(`kind`·`summary`·`rationale`·`source`·`check`·`affects`·`verify_slices`·`verify_stage`)로 실은 뒤 `judgment.py import --report <이 파일> --write` 로 채번한다. 이미 채번된 것은 `"JD-0003"` 처럼 id 만 적어도 된다. 2·3·4단계에서 `deviations` 가 있는데 비었으면 경고 |
-| `rr_ids[]` | 이 단계에서 만든 RR id. 파일 존재를 도구가 확인한다 |
+| `rr_ids[]` | 이 단계에서 만든 RR id. `/refactor` 레포트는 처리한 RR id. 파일 존재를 도구가 확인한다. gate `spec-lock` 은 여기 적힌 RR 의 spec 실패를 면제하지 않고, 비어 있으면 어떤 spec 실패도 면제하지 않는다 |
 | `common_candidates[]` | `common-candidates.md` 에 추가한 C-번호 |
 | `not_executed[]` | 실행하지 못한 검증과 이유. 여기 적은 것 중 다음 단계가 닫아야 하는 것은 `open_items` 로도 올린다 |
 | `deviations[]` | **지시·계약·규약과 다르게 정한 것 + 근거**. 2·3·4단계는 **키가 없으면 FAIL** — 빈 배열이 "벗어난 것이 없다" 는 선언이다. 산문에만 적으면 인계 시점에 사라진다(실측: 6건 중 5건 소실). 여기 적은 것은 전부 판단이므로 `judgments[]` 에도 싣는다 |

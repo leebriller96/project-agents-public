@@ -217,6 +217,15 @@ def cmd_import(args):
             if it.get("id") and it["id"] in known:
                 skipped += 1
                 continue
+            # 같은 결과 블록을 고쳐 다시 수집하면(id 를 옮겨 적지 않은 채) 같은 판단이 새 번호로 겹친다 - slice·요약이 같은 기록이 있으면 그 번호를 잇는다
+            # (실측: 시작 시각·축만 보정해 다시 수집하자 판단 2건·확인 필요 1건이 겹쳐 채번됐다)
+            slice_key = it.get("slice") or meta.get("slice") or ""
+            dup = next((i for i in store if isinstance(i, dict) and i.get("summary") == it.get("summary")
+                        and (i.get("slice") or "") == slice_key), None)
+            if dup is not None:
+                it["id"] = dup.get("id")
+                skipped += 1
+                continue
             try:
                 rec = make_record(store, stage=meta.get("stage"), slice_id=it.get("slice") or meta.get("slice"),
                                   kind=it.get("kind"), by=it.get("decided_by") or f"에이전트:{meta.get('agent', '')}",

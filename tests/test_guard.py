@@ -560,6 +560,28 @@ def test_powershell_reads_and_state_tool_are_allowed(sandbox):
         assert p.returncode == 0, f"{cmd}\n{p.stderr}"
 
 
+def test_maven_outside_lock_wrapper_is_denied(sandbox):
+    # 실측: acquire 를 지시해도 잡지 않고 띄운 maven 이 남이 잡은 동안 같은 모듈 target 을 함께 썼다
+    for cmd in ["cd server && ./mvnw -o -B test -Dtest=A > x.log 2>&1", "./mvnw test", "mvn -q verify",
+                "cd x; mvn test", "timeout 3000 ./mvnw test", "( cd server && ./mvnw test )",
+                "bash -c 'cd server && ./mvnw test'", "cmd /c mvnw.cmd test", "\"C:/x/server/mvnw\" test",
+                "bash -lc './mvnw -o test'", "\"C:/Program Files/Git/bin/bash.exe\" -c \"./mvnw test\"",
+                "python tools/mvn_lock.py acquire --who A && cd server && ./mvnw test",
+                "if true; then ./mvnw test; fi"]:
+        p = pre(sandbox, "Bash", command=cmd)
+        assert p.returncode == 2, cmd
+        assert "maven 잠금" in p.stderr and "mvn_lock.py" in p.stderr
+    for cmd in ["grep -n mvnw tools/x.py", "cat server/mvnw", "ls server/mvnw.cmd", "./mvnw -v", "mvn --version",
+                "python \"C:/p/tools/mvn_lock.py\" run --who A -- 'cd server && ./mvnw -o -B test > l 2>&1'",
+                "python tools/mvn_lock.py run --who A --cwd server -- ./mvnw -o test", "git log -- mvnw",
+                "python tools/mvn_lock.py status", "sed -n 1,5p server/mvnw",
+                "python - <<'EOF'\ncmds = ['cd server && ./mvnw test']\nEOF"]:
+        assert pre(sandbox, "Bash", command=cmd).returncode == 0, cmd
+    p = pre(sandbox, "PowerShell", command="Set-Location server; & .\\mvnw.cmd -o test")
+    assert p.returncode == 2 and "maven 잠금" in p.stderr
+    assert pre(sandbox, "PowerShell", command="Get-Content server\\mvnw.cmd | Select-Object -First 3").returncode == 0
+
+
 def test_powershell_locked_spec_and_manifest_and_hook_bypass(sandbox):
     rel = "server/user/src/test/java/com/example/user/spec/loan/LoanSpecTest.java"
     _lock_manifest(sandbox, rel)

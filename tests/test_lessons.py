@@ -26,6 +26,20 @@ def test_add_appends_to_same_section_or_creates_new(sandbox):
     assert g.startswith("[2026-10-14 — 토큰]")
 
 
+def test_add_from_file_uses_title_when_file_has_no_heading(sandbox):
+    p = _lessons(sandbox)
+    src = os.path.join(sandbox.root, "lesson.md")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("| 영역 | 현상 | 조치 |\n|---|---|---|\n| x | y | z |\n")
+    sandbox.run("lessons.py", "add", "--title", "새 절", "--from", src, check=0)
+    assert "\n## 새 절\n\n| 영역 | 현상 | 조치 |\n|---|---|---|\n| x | y | z |\n" in open(p, encoding="utf-8").read()
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("## 파일 제목\n\n| 영역 | 현상 | 조치 |\n|---|---|---|\n| q | r | s |\n")
+    sandbox.run("lessons.py", "add", "--title", "무시됨", "--from", src, check=0)
+    text = open(p, encoding="utf-8").read()
+    assert "## 파일 제목" in text and "## 무시됨" not in text
+
+
 def test_add_rejects_bad_row_and_emoji(sandbox):
     _lessons(sandbox)
     assert sandbox.run("lessons.py", "add", "--title", "t", "--row", "두칸|만").returncode != 0

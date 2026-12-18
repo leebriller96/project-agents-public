@@ -173,3 +173,24 @@ def test_oi_import_checks_every_new_item_before_numbering(sandbox):
     assert "axis='contract'" in p.stderr and "kind='mapping'" in p.stderr
     assert not os.path.exists(os.path.join(sandbox.ws, "open-items.yaml")) or \
         "OI-0001" not in open(os.path.join(sandbox.ws, "open-items.yaml"), encoding="utf-8").read()
+
+
+def test_reimport_of_same_block_into_new_report_reuses_numbers(sandbox):
+    # 실측: 결과 블록의 시작 시각·축만 보정해 새 레포트로 다시 수집하자 판단 2건·확인 필요 1건이 새 번호로 겹쳐 채번됐다
+    def meta():
+        return dev_meta(judgments=[{"kind": "semantic", "summary": "AS-IS 결함 값 유지", "rationale": "동등 이관 원칙",
+                                    "check": "경계일 입력에서 AS-IS 와 같은 값", "verify_slices": ["notice"]}],
+                        open_items=[{"kind": "unverified", "severity": "low", "axis": "browser",
+                                     "summary": "화면 순서 미확인", "target_stage": 5}])
+    first = sandbox.write_report("2610011000_stage2_notice_backend.md", meta())
+    second = sandbox.write_report("2610011100_stage2_notice_backend.md", meta())
+    for rpt in (first, second):
+        sandbox.run("judgment.py", "import", "--report", rpt, "--write", check=0)
+        sandbox.run("gate.py", "oi", "import", "--report", rpt, "--write", check=0)
+    jd = open(os.path.join(sandbox.ws, "judgments.yaml"), encoding="utf-8").read()
+    oi = open(os.path.join(sandbox.ws, "open-items.yaml"), encoding="utf-8").read()
+    assert "JD-0001" in jd and "JD-0002" not in jd
+    assert "OI-0001" in oi and "OI-0002" not in oi
+    with open(second, encoding="utf-8") as f:
+        text = f.read()
+    assert '"id": "JD-0001"' in text and '"id": "OI-0001"' in text

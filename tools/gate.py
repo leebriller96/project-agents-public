@@ -355,7 +355,8 @@ def hook_gate_proof(ctx):
 
 def git(cwd, *args):
     try:
-        p = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True, check=False,
+        # core.quotepath=false - 한글 경로를 8진수 따옴표 꼴로 내면 레포트에 적은 경로와 어긋난다
+        p = subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=cwd, text=True, capture_output=True, check=False,
                            encoding="utf-8", errors="replace")
     except OSError as ex:
         return None, str(ex)
@@ -428,7 +429,19 @@ def hook_repo_consistency(ctx):
             # 기재 HEAD 이후 커밋이 쌓였으면(병합한 다른 작업 트리 등) 그 커밋까지 이 단계 변경으로 세면 안 된다.
             # 대조 끝점은 기재 HEAD 다(실측: 공통 트리 병합 뒤 업무 레포트가 공통 파일 누락으로 FAIL).
             end = head if committed_since else "HEAD"
-            diff, e4 = git(td, "diff", "--name-only", f"{base}...{end}")
+            # 커밋하지 않은 작업(기재 dirty 이고 지금도 dirty, 그 뒤 커밋 없음)은 base...HEAD 가 비어 기재 파일이
+            # 모두 '초과' 가 된다(실측: 커밋 전 화면 수정 회차 두 건이 base=HEAD 로 FAIL). 이때는 base 부터 작업 트리까지
+            # (추적 파일 + 추적 안 된 새 파일)와 대조하고, 같은 작업 트리의 다른 커밋 전 작업이 섞일 수 있으므로
+            # 누락은 INFO 로만 남긴다. 초과(기재했는데 바뀌지 않은 파일)는 그대로 FAIL 이다.
+            uncommitted = repo.get("dirty") is True and bool(status) and not committed_since
+            if uncommitted:
+                diff, e4 = git(td, "diff", "--name-only", base)
+                if not e4:
+                    untracked, e5 = git(td, "ls-files", "--others", "--exclude-standard")
+                    e4 = e5
+                    diff = (diff or "") + "\n" + (untracked or "")
+            else:
+                diff, e4 = git(td, "diff", "--name-only", f"{base}...{end}")
             if e4:
                 f.append(warn("repo.changed_files", f"base({base}) 대조 불가: {e4}"))
             else:
@@ -436,6 +449,11 @@ def hook_repo_consistency(ctx):
                 decl = {p.replace("\\", "/").strip() for p in declared if isinstance(p, str)}
                 missing = sorted(actual - decl)
                 extra = sorted(decl - actual)
+                if uncommitted and missing:
+                    f.append(info("repo.changed_files",
+                                  f"커밋 전 작업 트리 대조 - 기재 밖 변경 {len(missing)}건(같은 트리의 다른 작업일 수 있다): "
+                                  + ", ".join(missing[:5]) + (" …" if len(missing) > 5 else "")))
+                    missing = []
                 if missing or extra:
                     detail = []
                     if missing:
@@ -443,7 +461,8 @@ def hook_repo_consistency(ctx):
                     if extra:
                         detail.append("초과: " + ", ".join(extra[:8]) + (" …" if len(extra) > 8 else ""))
                     f.append(fail("repo.changed_files", "기재 변경 파일이 git diff 와 다르다 (" + "; ".join(detail) + ")",
-                                  f"git diff --name-only base...{end} 결과로 갱신한다"))
+                                  ("커밋 전 작업이면 git diff --name-only base 와 추적 안 된 새 파일로 갱신한다"
+                                   if uncommitted else f"git diff --name-only base...{end} 결과로 갱신한다")))
         else:
             f.append(warn("repo.base", "base 가 없어 변경 파일 대조를 건너뛰었다"))
     return result_of("repo-consistency", f, ev)
@@ -1231,11 +1250,78 @@ def stage_spec_count(manifest, stage):
     return backend if stage == 2 else total - backend
 
 
+def spec_failures_split(meta, spec_gates, base):
+    """잠긴 spec 실패를 '다른 열린 RR 의 구현 전 spec' 과 나머지로 가른다.
+
+    배경(실측): 한 slice 에 여러 RR 의 spec 이 잠기면, 아직 구현되지 않은 다른 RR 의 spec 실패 때문에 다 끝난 RR 도
+    2단계 게이트를 닫지 못했다. 면제는 아래가 모두 기계로 확인될 때만 한다 — 손으로 쓴 기준선 파일은 보지 않는다.
+      (1) 그 spec 게이트의 결과 파일(JUnit XML)에서 실패 testcase 를 이름으로 읽는다(결과 파일이 없으면 면제 없음)
+      (2) testcase classname 이 잠긴 spec 파일 정확히 하나와 맞는다(모든 잠금 매니페스트에서 찾는다)
+      (3) 그 파일의 잠금 매니페스트에 RR 대응(rr)이 있다 — 잠글 때 --rr 로 적거나 사람이 tag-rr 로 적은 것
+      (4) 그 RR 이 이 레포트의 rr_ids(이번에 처리한 RR)가 아니다. rr_ids 가 비면 이번 RR 을 알 수 없어 면제하지 않는다
+      (5) 요구서 status 가 open·in_progress 다(닫힌 RR 의 spec 은 통과해야 한다)
+    반환: (exempt {RR: {"status", "cases": [이름…], "errors": 오류 건수}}, rest [(이름, 사유)…])
+    """
+    import _junit
+    import spec_lock
+    this = {x.strip() for x in (meta.get("rr_ids") or []) if isinstance(x, str) and x.strip()}
+    manifests = spec_lock.all_manifests()
+    exempt, rest, rr_cache = {}, [], {}
+    for i, g in enumerate(spec_gates):
+        declared = g.get("failures") if isinstance(g.get("failures"), int) else 0
+        if declared <= 0:
+            continue
+        label = f"spec 게이트 {i + 1}번째"
+        results = g.get("results")
+        files = (_junit.resolve(results, base) or _junit.resolve(results, ROOT)) if results else []
+        if not files:
+            rest.append((f"{label} 실패 {declared}건", "results(결과 파일)가 없어 실패 시험 이름을 알 수 없다"))
+            continue
+        cases = _junit.summarize(files)["failed_cases"]
+        if declared > len(cases):
+            rest.append((f"{label} 이름 없는 실패 {declared - len(cases)}건", "기재 실패 수가 결과 파일의 실패보다 많다"))
+        for c in cases:
+            name = f"{_junit.class_key(c['classname'])}.{c['name']}"
+            if not this:
+                rest.append((name, "rr_ids 가 비어 이번 RR 을 알 수 없다"))
+                continue
+            hits = [(sl, r) for sl, mm in manifests.items() for r in spec_lock.case_files(mm, c["classname"])]
+            if not hits:
+                rest.append((name, "잠긴 spec 파일과 대응하지 않는다"))
+                continue
+            if len(hits) > 1:
+                rest.append((name, f"잠긴 spec 파일 {len(hits)}개와 겹쳐 가를 수 없다"))
+                continue
+            sl, r = hits[0]
+            rr = str((manifests[sl].get("rr") or {}).get(r) or "").strip()
+            if not rr:
+                rest.append((name, f"잠금 매니페스트({sl})에 RR 대응이 없다"))
+                continue
+            if rr in this:
+                rest.append((name, f"이번 RR({rr}) 의 spec 이다"))
+                continue
+            if rr not in rr_cache:
+                rr_cache[rr] = spec_lock.rr_record(rr)
+            rec = rr_cache[rr]
+            if rec is None:
+                rest.append((name, f"{rr} 요구서 파일이 없다"))
+                continue
+            if rec["status"] not in spec_lock.RR_PENDING_STATUSES:
+                rest.append((name, f"{rr} 이 {rec['status'] or '상태 없음'} 이다 - 닫힌 RR 의 spec 은 통과해야 한다"))
+                continue
+            e = exempt.setdefault(rr, {"status": rec["status"], "cases": [], "errors": 0})
+            e["cases"].append(name)
+            e["errors"] += 1 if c.get("kind") == "error" else 0
+    return exempt, rest
+
+
 def hook_spec_lock(ctx):
     """잠긴 기대 동작 테스트(spec) — 해시가 그대로인지, spec 스위트를 전부 실행해 통과했는지 (tools/spec_lock.py).
 
     기대 동작 테스트는 behavior-spec-writer 가 구현 전에 AS-IS 동작 계약만 보고 쓰고 잠근다. developer 가 테스트를 고쳐
     통과시키는 자기 확인 편향을 막는다. config verification.locked_spec: required 면 잠금 없는 완료를 차단한다.
+    실패가 모두 '다른 열린 RR 의 구현 전 spec' 으로 증명되면(spec_failures_split) 차단하지 않고 WARN 으로 드러낸다.
+    config verification.spec_pending_rr: fail 이면 종전처럼 실패가 하나라도 있으면 차단한다.
     """
     meta = ctx["meta"]
     ev = [ctx["report"]]
@@ -1308,7 +1394,27 @@ def hook_spec_lock(ctx):
                           "spec 스위트 전체를 실행한다 (필터로 일부만 돌리지 않는다)"))
         failed = sum(g.get("failures") or 0 for g in spec_gates if isinstance(g.get("failures"), int))
         if failed and done:
-            f.append(fail("gates", f"기대 동작 테스트 실패 {failed}건인데 완료로 기록됐다"))
+            if (cfg.get("verification") or {}).get("spec_pending_rr", "exempt") != "exempt":
+                f.append(fail("gates", f"기대 동작 테스트 실패 {failed}건인데 완료로 기록됐다"))
+            else:
+                exempt, rest = spec_failures_split(meta, spec_gates, td or ROOT)
+                n_ex = sum(len(e["cases"]) for e in exempt.values())
+                by_rr = ", ".join(f"{rr} {len(e['cases'])}건({e['status']}"
+                                  + (f", 그중 오류 {e['errors']}건" if e["errors"] else "") + ")"
+                                  for rr, e in sorted(exempt.items()))
+                for rr, e in sorted(exempt.items()):
+                    ev.append(f"spec 면제 {rr}({e['status']}) {len(e['cases'])}건: " + ", ".join(e["cases"][:5])
+                              + (" 외" if len(e["cases"]) > 5 else ""))
+                if rest:
+                    head = "; ".join(f"{n} - {why}" for n, why in rest[:5]) + (" 외" if len(rest) > 5 else "")
+                    f.append(fail("gates", f"기대 동작 테스트 실패 {failed}건인데 완료로 기록됐다 - 면제하지 못한 {len(rest)}건: {head}"
+                                  + (f" (다른 열린 RR 의 구현 전 spec 으로 확인된 {n_ex}건: {by_rr})" if n_ex else ""),
+                                  "이번 변경이 깬 것이면 고친다. 다른 열린 RR 의 구현 전 spec 이면 그 파일을 잠글 때 --rr 로 대응을 적는다"
+                                  "(이미 잠긴 파일은 사람이 spec_lock.py tag-rr)"))
+                else:
+                    f.append(warn("spec:pending-rr",
+                                  f"잠긴 spec 실패 {n_ex}건을 다른 열린 RR 의 구현 전 spec 으로 면제했다: {by_rr}",
+                                  "그 RR 들이 구현되면 이 실패가 사라져야 한다. RR 을 닫은 뒤에도 실패하면 면제되지 않는다"))
     return result_of("spec-lock", f, ev)
 
 
@@ -2054,6 +2160,34 @@ def _sql_tuples(s):
     return rows
 
 
+def _select_list(s):
+    """SELECT 뒤 값 목록을 맨 바깥 FROM·세미콜론 앞까지 잘라 준다. 따옴표·괄호 안의 FROM 은 끝으로 보지 않는다."""
+    depth, q, i = 0, False, 0
+    while i < len(s):
+        ch = s[i]
+        if q:
+            if ch == "'" and i + 1 < len(s) and s[i + 1] == "'":
+                i += 2
+                continue
+            if ch == "'":
+                q = False
+            i += 1
+            continue
+        if ch == "'":
+            q = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and ch == ";":
+            return s[:i]
+        elif depth == 0 and s[i:i + 4].upper() == "FROM" and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] == "_")) \
+                and (i + 4 >= len(s) or not (s[i + 4].isalnum() or s[i + 4] == "_")):
+            return s[:i]
+        i += 1
+    return s
+
+
 def menu_seed_uris(text):
     """SQL 의 메뉴 시드에서 메뉴 주소 컬럼 값만 뽑는다 - INSERT (…cols…) VALUES (…) 와 UPDATE … SET col = '…'."""
     cols = menu_uri_columns()
@@ -2069,6 +2203,20 @@ def menu_seed_uris(text):
                     v = row[k][1:].strip()
                     if v:
                         out.append(v)
+    # INSERT (…cols…) SELECT 값, 값 … FROM … 모양(같은 주소 행이 없을 때만 넣는 멱등 시드)도 읽는다
+    # (실측: 이 모양의 시드를 읽지 못해 맞는 메뉴 주소를 routes-match WARN 으로 오탐했다)
+    for m in re.finditer(r"INSERT\s+(?:IGNORE\s+)?INTO\s+[`\"\w.]+\s*\(([^)]*)\)\s*SELECT\s+", text, re.I):
+        names = [c.strip().strip('`"').lower() for c in m.group(1).split(",")]
+        idx = [k for k, n in enumerate(names) if n in cols]
+        if not idx:
+            continue
+        sel = _select_list(text[m.end():])
+        rows = _sql_tuples("(" + sel + ")") if sel else []
+        for k in idx:
+            if rows and k < len(rows[0]) and rows[0][k].startswith("\x00"):
+                v = rows[0][k][1:].strip()
+                if v:
+                    out.append(v)
     for c in cols:
         # 열 이름을 백틱·큰따옴표로 감싼 경우(`menu_uri` = …)도 읽는다 - 실측: 감싼 열을 놓쳐 맞는 시드를 오탐 WARN 했다
         # 단, WHERE·AND·OR·ON 바로 뒤의 비교는 찾는 조건이지 넣는 주소가 아니므로 뺀다 - 실측: SET 안 하위 SELECT 의
@@ -2984,6 +3132,14 @@ def _oi_import_locked(args, report, meta, items):
         if not isinstance(it, dict):
             continue
         if it.get("id") and it["id"] in known:
+            skipped += 1
+            continue
+        # 같은 결과 블록을 다시 수집하면 같은 확인 필요가 새 번호로 겹친다 - slice·요약이 같은 기록이 있으면 그 번호를 잇는다(judgment.py 와 같은 규칙)
+        slice_key = it.get("slice") or meta.get("slice") or ""
+        dup = next((i for i in store if isinstance(i, dict) and i.get("summary") == it.get("summary")
+                    and (i.get("slice") or "") == slice_key), None)
+        if dup is not None:
+            it["id"] = dup.get("id")
             skipped += 1
             continue
         if it.get("kind") not in OI_KINDS or it.get("severity") not in SEVERITIES:

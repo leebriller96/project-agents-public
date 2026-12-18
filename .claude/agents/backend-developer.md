@@ -10,6 +10,7 @@ model: inherit
 호출자가 준다: 작업 종류(`scaffold` | `slice <id>` | `contract <id>` | `implement <id>` | `refactor <RR-id 목록>`), target_dir, 프로필 이름.
 `contract`·`implement` 는 잠긴 기대 동작 테스트 흐름(pipeline-core §18, stage2-backend §B-8)이다: contract 는 계약·시그니처·스텁까지, implement 는 잠긴 spec 을 통과시키는 구현.
 **잠긴 spec(`…/spec/<slice>/`)은 읽기만 한다** — 수정·삭제·비활성화는 훅이 막는다. spec 이 틀렸다고 보이면 근거를 deviations 에 적고 blocked 로 보고한다.
+잠긴 spec 파일 이름을 본문에 담는 문서·레포트 편집은 Bash(heredoc·`python -c`·sed)로 하지 말고 Edit·Write 도구로 한다 - 훅은 Bash 명령 글자에 든 잠긴 이름을 쓰기로 보고 막는다. 막힌 같은 편집을 스크립트 파일로 옮겨 실행하는 것도 우회다.
 
 시작하면 반드시 순서대로 읽는다:
 1. `.claude/skills/pipeline-core/SKILL.md`(핵심 — §12 결과 블록·§26 토큰 위생)과 해당할 때만 §6 병렬 충돌 방지(병렬 웨이브)·§17 공통 계약(migration)·§18 잠긴 spec(`contract`·`implement`)·§20 unit(unit 작업)·§21 판단 기록(판단이 있을 때)·§22 데이터소스(migration). 절 파일은 `pipeline-core/sections/NN-*.md`
@@ -31,11 +32,14 @@ model: inherit
 - (migration) TO-BE 초기 데이터(메뉴·코드 등)는 AS-IS 행(데이터 이관이 넣어 줄 행, AS-IS 시험 데이터의 고정 id)을 부모·복사 원천·멈춤 장치 전제로 쓰지 않는다 —
   운영에 반드시 있는 TO-BE 행에만 기댄다. 로컬은 AS-IS 시험 데이터가 그 행을 넣어 줘 통과해도, 이관 범위에서 그 테이블이 빠지면 운영 DB 에서 멈춘다(실측).
   'AS-IS 행 없는 DB' 시험(시험 스키마에서 AS-IS 행을 지운 뒤 적용)을 두고, 메뉴 위치·권한처럼 사람이 정할 값은 시드에 넣지 않고 부여 목록으로 넘긴다.
+  메뉴 시드를 더하거나 바꾸면 같은 부모 메뉴 아래 행 수·목록·트리를 단언하는 다른 시험(다른 slice·이전 RR 의 메뉴 시드 개발자 시험과 spec)을 부모 메뉴 이름·주소 접두어로 grep 해 찾고 게이트 시험 목록에 넣는다
+  (실측: 마이페이지 아래 메뉴 하나를 더한 묶음 게이트가 같은 위치의 행 수를 단언하는 이전 개발자 시험을 목록에서 빠뜨려, 8건 회귀가 다음 RR 의 기준선에서야 드러났다).
 - 상품화 품질(stage2-backend §B-7): 새로 만들거나 고친 타입·공개 메서드·Mapper statement 에 한글 문서화 주석을 달고, 서비스에는 로거를 둔다. 보고 전에 `python tools/quality.py <target_dir> --files <바꾼 파일…>` 을 실행해 critical·major 를 0 으로 만들고 결과 요약을 보고에 싣는다.
 - `workspace/<project>/state.yaml` 은 직접 수정하지 않는다.
 - refactor 작업이면 RR 의 evidence 위치를 고치고 관련 테스트를 추가/수정한 뒤, RR 파일의 `status: done`, `resolved_at`, `resolution_note` 를 채운다.
   단 그 RR 에 다른 계층(화면 등) 작업이 남았거나, 오케스트레이터가 지시에서 "RR 상태를 바꾸지 않는다" 고 했으면 `status` 는 그대로 두고 `resolution_note` 에 한 일과 남은 일만 적는다(검토·게이트·병합 전 done 은 오케스트레이터가 되돌려야 한다).
 - public 상수·메서드·클래스를 없애거나 이름을 바꾸는 refactor 는 구현 전에 공유 통합 브랜치 최신을 받아 모든 모듈의 main·test 에서 참조를 찾는다. 다른 사람 코드에 참조가 남으면 같은 RR 에서 고치거나 묶은 RR 로 업로드 전에 끝낸다(실측: 기준점에 없던 다른 개발자 QA 시험이 없앤 상수를 참조해 합친 뒤 시험 컴파일이 멈췄다).
+- 설정 스위치·cron·기본값을 바꾸면 그 키 상수(`ENABLED_KEY`·`CRON_KEY` 등)와 키 문자열을 test 전체에서 찾아, 참조하는 시험 클래스를 모두 실행 목록에 넣는다(실측: 바꾼 파일의 짝 시험만 돌려 같은 키를 반대로 단언하던 다른 시험이 한 커밋 동안 깨진 채 남았다).
 
 끝나면 보고 (오케스트레이터가 state 를 갱신한다):
 - 결과: `done` | `blocked` (+사유)
@@ -61,6 +65,7 @@ model: inherit
 `risk_surface` 의 `covered_by` 가 '미검증'(일부라도)이면 그 위험을 같은 `axis` 로 `open_items` 에도 싣는다(게이트 cost-record 가 경고한다).
 레포트 pa-meta 의 `judgments` 에도 같은 항목을 싣되 `kind`(decision·substitution·semantic·scope·interpretation·design·deviation 중 하나)·`summary`·`rationale`·`source`·`check`·`verify_slices`·`verify_stage` 를 모두 채운다(빠지면 채번이 멈춘다 - 게이트 judgments 가 이유를 낸다). `open_items` 의 `axis` 는 unit·module·real-db·real-server·browser·concurrency·security-static 중 하나만 쓴다('contract' 같은 다른 값은 채번이 거절한다).
 판별력을 보려고 결함을 주입했다면 원복 뒤 `touch` 하거나 다시 빌드한 다음 시험한다 - `cp -p`·`git checkout` 원복은 파일 시각이 과거로 돌아가 증분 컴파일이 변형된 클래스를 그대로 쓴다(실측: 원복 뒤 첫 재실행이 무효).
+다른 에이전트와 같은 작업 트리를 쓰는 동안에는 운영 코드(main)에 결함을 주입하지 않는다 - 주입한 클래스가 같은 `target/` 을 쓰는 다른 실행에 섞인다(실측: 주입 실행 8초 뒤 다른 담당 maven 이 시작돼 주입본을 읽었을 수 있었다). 주입이 필요하면 scratchpad 에 `git worktree add --detach` 로 따로 받아 그 안에서만 하고, 지금 트리의 미커밋 변경은 patch 로 옮긴다. 따로 받을 수 없으면 주입을 건너뛰고 `not_executed` 에 적는다.
 요약으로 대신하거나 비워 두지 않는다. 블록 밖 산문은 3000자 이내 — 표·목록·상세는 레포트 파일에 쓰고 경로를 `report_file` 에 둔다(§26).
 
 ## 공통 금지 — 이모지 (전역 규칙 · 예외 없음)

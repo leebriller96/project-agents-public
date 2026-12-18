@@ -141,3 +141,20 @@ def test_invalid_axis_is_rejected_before_any_numbering(sandbox):
     assert p.returncode != 0 and "axis" in (p.stderr + p.stdout)
     assert not os.path.exists(os.path.join(sandbox.ws, "open-items.yaml")) or "OI-0001" not in open(
         os.path.join(sandbox.ws, "open-items.yaml"), encoding="utf-8").read()
+
+
+def test_started_at_comes_from_result_block_or_agent_report(sandbox):
+    # 실측: 결과 블록에 started_at 이 없어 수집 시각이 시작 시각이 됐고, 그보다 먼저 만든 시험 결과 파일 때문에 test-evidence 가 막혔다
+    p = sandbox.run("ingest_result.py", "--json", write_json(sandbox, result(started_at="2026-10-06 08:30")), "--stage", "2",
+                    "--slice", "notice", "--name", "started_block")
+    assert p.returncode == 0, p.stderr
+    rpt = glob.glob(os.path.join(sandbox.ws, "reports", "*_stage2_notice_started_block.md"))[0]
+    assert read_meta(rpt)["started_at"] == "2026-10-06 08:30"
+    agent_report = os.path.join(sandbox.root, "agent_report.md")
+    with open(agent_report, "w", encoding="utf-8") as f:
+        f.write('# 레포트\n\n<!-- pa-meta:start\n{"schema": 1, "started_at": "2026-10-06 08:10"}\npa-meta:end -->\n')
+    p = sandbox.run("ingest_result.py", "--json", write_json(sandbox, result(report_file=agent_report)), "--stage", "2",
+                    "--slice", "notice", "--name", "started_report")
+    assert p.returncode == 0, p.stderr
+    rpt = glob.glob(os.path.join(sandbox.ws, "reports", "*_stage2_notice_started_report.md"))[0]
+    assert read_meta(rpt)["started_at"] == "2026-10-06 08:10"

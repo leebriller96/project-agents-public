@@ -20,6 +20,11 @@ argument-hint: "[RR-0001,RR-0002 | slice:<id> | stage:<n> | layer:<backend/mappe
    - `target_stage: 4` → `frontend-developer` 를 `refactor <RR-id 목록>` 으로 호출 → `frontend-reviewer`.
    병렬 호출 프롬프트에는 **C-번호 대역(공통 후보)·F-번호 대역** 을 반드시 적는다(빠뜨려 충돌 2회).
    각 호출 전 해당 RR 을 `in_progress` 로 바꾼다(`python tools/rr.py set <id> in_progress`).
+   - RR 반영으로 기대 동작 spec 을 새로 쓰면 `python tools/spec_lock.py lock --slice <id> --files <그 RR 의 spec 파일> --rr <RR-id>` 로 잠근다.
+     같은 slice 의 다른 RR 이 구현 전이면 그 spec 실패는 gate `spec-lock` 이 RR 대응으로 가려 WARN 으로 넘기고, `rr_ids` 의 RR 은 면제하지 않는다(pipeline-core §18).
+   - **업무 slice RR 이 고칠 파일이 공통 영역이면**(공통 계약의 tobe 클래스, `server/common`, 업무 모듈 안의 공통 패키지) 호출 전에
+     `python tools/common_contract.py request` 로 CR 을 채번해 공통 몫을 `common-porter`(slice `common-port-crNNNN`)에 맡기고,
+     업무 developer 에게는 소비 쪽만 준다. 지시 문장에 공통 파일 이름이 하나라도 있으면 이 검사를 먼저 한다 — 같은 실수 2회(공통 22파일, 메일 출구 4파일).
    - **한 RR 이 두 slice 에 걸치면**(예 조회수 정책이 user·admin 양쪽) RR 을 slice 별로 분할해 각 묶음에 배정한다 — 한쪽 developer 가 "다른 slice 몫" 으로 넘기고 아무도 처리 안 한 사례. reviewer 는 RR evidence 파일 ↔ 변경 파일을 기계 대조.
    - 병렬 developer 레포트의 "다른 slice 영향" 절은 웨이브 종료 시 오케스트레이터가 해당 slice 의 계약·추적표 갱신 지시로 변환한다(문서 간 상충이 reviewer 까지 살아남은 사례).
    - slice 소유 문서만 고치는 RR(예 매핑표 근거 부족 보강)은 공용 묶음이 아니라 **그 slice 묶음**에 배정한다(경계 원칙 — 문서라도).

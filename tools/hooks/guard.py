@@ -341,6 +341,9 @@ HUMAN_ONLY_COMMANDS = [
      "공통 계약 승인은 사람이 직접 한다: ! python tools/common_contract.py approve --by <이름>"),
     (_invocation("spec_lock.py", "unlock"),
      "잠긴 기대 동작 테스트의 잠금 해제는 사람이 직접 한다: ! python tools/spec_lock.py unlock --slice <id> --by <이름> --reason \"…\""),
+    # RR 대응은 spec 실패 면제의 근거라 잠금 해제와 같은 무게다 - 바꾸거나 나중에 채우는 것은 사람만
+    (_invocation("spec_lock.py", "tag-rr"),
+     "잠긴 spec 의 RR 대응은 사람이 직접 적는다: ! python tools/spec_lock.py tag-rr --slice <id> --rr RR-xxxx --files <경로…> --by <이름> --reason \"…\""),
 ]
 
 
@@ -530,6 +533,35 @@ def check_git_hook_bypass(ti):
     if any(r.search(cmd) for r in GIT_HOOK_BYPASS_RE):
         deny("[훅 우회] git 훅을 끄는 옵션(core.hooksPath·--no-verify·commit -n)은 쓰지 않는다. "
              "훅이 막으면 원인을 고치고, 훅이 잘못됐으면 사용자에게 보고한다.")
+
+
+# maven 은 잠금 감싸개(mvn_lock.py run)로만 부른다 - 실측: acquire 를 지시해도 잡지 않고 maven 을 띄운 에이전트가
+# 남이 잡은 동안 같은 모듈 target 을 함께 썼다. 명령 자리(맨 앞·; & | ( 뒤·then·do·exec·timeout N 뒤)의 mvnw·mvn 만 본다
+# (grep mvnw·cat server/mvnw 처럼 인자로 나온 것은 실행이 아니다). 버전 확인(-v·--version)은 막지 않는다.
+MAVEN_CALL_RE = re.compile(
+    r"(?:^|[;&|(\n]\s*|\b(?:then|do|exec|else)\s+|\btimeout\s+(?:-\S+\s+)*\d+[smh]?\s+"
+    r"|\bcmd(?:\.exe)?\s+/[cCkK]\s+|\b(?:bash|sh)(?:\.exe)?[\"']?\s+(?:-\w+\s+)*-\w*c\w*\s+)"
+    r"[\"']?(?:\S*[/\\])?mvnw?(?:\.cmd)?[\"']?(?=\s|$|[;&|)])(?!\s+(?:-v|--version)\s*(?:$|[;&|)]))")
+MAVEN_LOCK_RUN_RE = re.compile(r"mvn_lock\.py[\"']?\s+run\b")
+# here-doc·here-string 본문은 스크립트·문서 글자라 실행으로 보지 않는다(python 시험 코드에 mvnw 문자열이 든 경우 등)
+HEREDOC_RE = re.compile(r"<<-?\s*([\"']?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?=\n|$)", re.S)
+PS_HERESTRING_RE = re.compile(r"@([\"']).*?\n\1@", re.S)
+
+
+def check_maven_lock(ti):
+    cmd = ti.get("command") or ""
+    cmd = PS_HERESTRING_RE.sub(" ", HEREDOC_RE.sub(" ", cmd))
+    m = MAVEN_CALL_RE.search(cmd)
+    if not m:
+        return
+    run = MAVEN_LOCK_RUN_RE.search(cmd)
+    if run and run.start() < m.start():
+        return
+    tool = os.path.join(ROOT, "tools", "mvn_lock.py").replace("\\", "/")
+    deny("[maven 잠금] 같은 작업 트리의 maven 은 한 번에 하나다. 잠금 감싸개로 부른다:\n"
+         f"  python \"{tool}\" run --who \"<에이전트·RR>\" -- 'cd <모듈 폴더> && ./mvnw ... > <로그> 2>&1'\n"
+         "잡기·실행·놓기를 한 번에 한다(종료 코드는 maven 의 것, 3 이면 남이 잡고 있으니 같은 명령을 다시 부른다). "
+         "개수 확인 뒤 실행이나 acquire 뒤 따로 실행은 쓰지 않는다(실측: 잡지 않고 띄운 maven 이 남의 target 을 함께 씀).")
 
 
 # ---------------------------------------------------------------- PowerShell 도구 (RR-0602)
@@ -1258,6 +1290,7 @@ def check_powershell(ti):
     cmd = ti.get("command") or ""
     check_human_only_bash(ti)
     check_git_hook_bypass(ti)
+    check_maven_lock(ti)
     targets, dynamic = ps_writes(cmd)
     bare = ps_unquoted(cmd)
     low = cmd.lower().replace("\\", "/")
@@ -1306,6 +1339,7 @@ def pre_tool_use(data):
     elif tool == "Bash":
         check_human_only_bash(ti)
         check_git_hook_bypass(ti)
+        check_maven_lock(ti)
         check_bash_state(ti)
         check_protected_removal_bash(ti)
         check_locked_spec_bash(ti)

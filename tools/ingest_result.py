@@ -18,6 +18,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -171,8 +172,27 @@ def normalize_result(res):
     return res
 
 
+def started_from_report(path):
+    """에이전트 레포트 pa-meta 의 started_at 을 읽는다. 없거나 못 읽으면 None."""
+    if not path:
+        return None
+    p = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    s = text.find("pa-meta:start")
+    if s < 0:
+        return None
+    m = re.search(r'"started_at"\s*:\s*"([^"]+)"', text[s:])
+    return m.group(1) if m else None
+
+
 def build_meta(res, args, open_items):
-    started = args.started or now_kst()
+    # 시작 시각은 --started > 결과 블록 started_at > 에이전트 레포트 pa-meta started_at > 지금 순서로 정한다
+    # (실측: 결과 블록에 started_at 이 없어 수집 시각이 시작 시각이 됐고, 그보다 먼저 만든 시험 결과 파일 때문에 test-evidence 가 막혔다)
+    started = args.started or res.get("started_at") or started_from_report(res.get("report_file")) or now_kst()
     meta = {
         "schema": 1, "stage": args.stage, "slice": args.slice, "iteration": res.get("attempt", 1),
         "agent": res.get("agent", "orchestrator"), "result": res.get("result", "done"),
@@ -271,7 +291,12 @@ def main():
                             "--report", path, "--write"], capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
         print(r.stdout.strip())
         if r.returncode != 0:
-            sys.exit(f"[ingest] judgment import 실패: {r.stderr.strip()}")
+            # 레포트는 이미 썼으므로 판단 가져오기만 다시 돌리면 된다(실측: 짧은 시간 제한에 끊겨 stderr 가 비고
+            # judgments.yaml.lock 이 남았다 - 잠금은 LOCK_STALE 뒤 자동 회수)
+            sys.exit(f"[ingest] judgment import 실패: {r.stderr.strip() or '(stderr 없음 - 시간 제한·강제 종료 의심)'}\n"
+                     f"  레포트는 썼다: {path}\n"
+                     f"  판단만 다시: python tools/judgment.py import --report \"{path}\" --write "
+                     f"(시간 제한 없이, 잠금 파일이 남았으면 그 PID 가 살아 있는지 먼저 본다)")
     print(f"레포트: {path}")
     print("OI: " + ", ".join(str(i.get("id")) for i in open_items))
     return 0

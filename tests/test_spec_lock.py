@@ -266,6 +266,22 @@ def test_relock_previous_keeps_only_files_of_last_lock(sandbox):
     assert "직전 잠금에 없던 파일 1개" in out and wip in out
 
 
+def test_relock_previous_skips_deleted_file_only_with_allow_drop(sandbox):
+    # 실측: 개정으로 spec 파일 하나를 지운 뒤 --previous --allow-drop 재잠금이 없는 파일을 열다 멈췄다
+    write_spec(sandbox)
+    other = SPEC_REL.replace("LoanSpecTest", "LoanRateSpecTest")
+    p2 = write_spec(sandbox, other, "class LoanRateSpecTest {\n    @org.junit.jupiter.api.Test\n    void a() { }\n}\n")
+    sandbox.run("spec_lock.py", "lock", "--slice", "loan", check=0)
+    sandbox.run("spec_lock.py", "unlock", "--slice", "loan", "--by", "홍길동", "--reason", "개정", check=0)
+    os.remove(p2)
+    r = sandbox.run("spec_lock.py", "lock", "--slice", "loan", "--previous")
+    assert r.returncode != 0 and other in r.stderr and "--allow-drop" in r.stderr
+    out = sandbox.run("spec_lock.py", "lock", "--slice", "loan", "--previous", "--allow-drop", check=0).stdout
+    assert "없어진 파일 1개" in out and "테스트 3건" in out
+    m = json.load(open(os.path.join(sandbox.ws, "specs", "loan.lock.json"), encoding="utf-8"))
+    assert list(m["files"]) == [SPEC_REL]
+
+
 def test_relock_previous_needs_history(sandbox):
     write_spec(sandbox)
     r = sandbox.run("spec_lock.py", "lock", "--slice", "loan", "--previous")

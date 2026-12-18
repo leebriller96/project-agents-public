@@ -123,6 +123,9 @@ verification:
   trait_axes: {}
   # 잠긴 기대 동작 테스트(pipeline-core §18): required = 잠금 없는 slice 완료 차단 (migration 권장) · optional · off
   locked_spec: required
+  # 잠긴 spec 실패 중 '다른 열린 RR 의 구현 전 spec' 으로 증명된 것(매니페스트 RR 대응 + 요구서 open·in_progress + 이번 rr_ids 아님)의 처리
+  # exempt = WARN 으로 드러내고 통과(기본) · fail = 종전처럼 실패가 하나라도 있으면 차단 (pipeline-core §18)
+  spec_pending_rr: exempt
   # 브라우저 화면 검증(pipeline-core §19): Playwright 픽셀 비교 + AI 는 새·변경 기준 이미지와 실패 diff 만 본다
   visual:
     enabled: true
