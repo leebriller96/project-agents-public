@@ -26,6 +26,7 @@ description: 7단계 QA 자동화 — external/qa-automation(subtree) 의 test-a
 
 - **러너 실측(2026-09-22, sample2)**: subtree `run_tests.sh` 가 Maven **멀티모듈**(하위 모듈 `*/target/surefire-reports`)과 **pnpm 워크스페이스**(루트 `pnpm -r test` 는 기계판독 결과 없음)를 집계하지 못해 295·366건이 0 으로 잡혔다 → upstream 수정: 하위 모듈 glob, `packageManager` → corepack 실행, 워크스페이스는 `-r exec vitest run --outputFile=.qa-junit.xml` 로 패키지별 junit, `CI=1`. **오케스트레이터는 stage7 착수 전 러너를 1회 돌려 집계가 0 이 아닌지 확인**하고, 0 이면 도구를 먼저 고친다(에이전트가 우회 집계하면 수치 출처가 흐려진다).
 - Playwright 스위트(`tests/integration`·`tests/qa`)는 서버 기동이 필요해 러너 단독 실행에서는 exit=1(환경 문제) — QA 에이전트가 `env-up.sh` 로 따로 돌리고 레포트에 출처를 명시한다.
+- 실서버 시험의 첫 항목은 외부 연동 스위치를 모두 끈 기본 설정으로 서버가 뜨는지다. 안 뜨면 RR 로 남기고, 스위치를 켜서 우회했으면 그 사실을 레포트에 적는다.
 
 ## 3. 중복·특화 점검
 - 5단계 시나리오·결과(`docs/test/*-scenario.md`)와 open RR 을 먼저 읽어 **이미 알려진 결함은 중복 RR 을 만들지 않는다** (레포트에 "기존 RR-xxxx 와 동일" 표시).
